@@ -322,7 +322,8 @@ class HippoRAG:
 
         if num_new_chunks > 0:
             logger.info(f"Found {num_new_chunks} new chunks to save into graph.")
-            self.add_synonymy_edges()
+            if self.global_config.synonymy:
+                self.add_synonymy_edges()
 
             self.augment_graph()
             self.save_igraph()
