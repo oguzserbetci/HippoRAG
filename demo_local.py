@@ -4,6 +4,7 @@ import json
 import argparse
 import logging
 
+from hipporag.utils.config_utils import BaseConfig
 from src.hipporag import HippoRAG
 
 def main():
@@ -22,14 +23,28 @@ def main():
     ]
 
     save_dir = 'outputs/demo_llama'  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
-    llm_model_name = 'meta-llama/Llama-3.1-8B-Instruct'  # Any OpenAI model name
-    embedding_model_name = 'GritLM/GritLM-7B'  # Embedding model name (NV-Embed, GritLM or Contriever for now)
+    llm_model_name = "llm3"  # Any OpenAI model name
+    llm_base_url = "https://llm3-compute.cms.hu-berlin.de/v1"
+    embedding_model_name = "llm5"
+    embedding_base_url = "https://llm5-compute.cms.hu-berlin.de/v1/"
+
+    config = BaseConfig(
+        dataset='demo',
+        embedding_batch_size=128,
+        max_new_tokens=4096,
+        # vector_db_backend='faiss',
+        # vector_db_index_type='Flat',  # 'IVFFlat', 'Flat', 'HNSW'
+    )
 
     # Startup a HippoRAG instance
-    hipporag = HippoRAG(save_dir=save_dir,
-                        llm_model_name=llm_model_name,
-                        embedding_model_name=embedding_model_name,
-                        llm_base_url="http://localhost:6578/v1")
+    hipporag = HippoRAG(
+        config=config,
+        save_dir=save_dir,
+        llm_model_name=llm_model_name,
+        llm_base_url=llm_base_url,
+        embedding_base_url=embedding_base_url,
+        embedding_model_name=embedding_model_name,
+    )
 
     # Run indexing
     hipporag.index(docs=docs)
