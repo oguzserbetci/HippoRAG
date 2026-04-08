@@ -94,7 +94,7 @@ def extract_entity_nodes(chunk_triples: List[List[Triple]]) -> (List[str], List[
     graph_nodes = list(np.unique([ent for ents in chunk_triple_entities for ent in ents]))
     return graph_nodes, chunk_triple_entities
 
-def flatten_facts(chunk_triples: List[Triple]) -> List[Triple]:
+def flatten_facts(chunk_triples: List[List[Triple]]) -> List[Triple]:
     graph_triples = []  # a list of unique relation triple (in tuple) from all chunks
     for triples in chunk_triples:
         graph_triples.extend([tuple(t) for t in triples])

@@ -9,6 +9,7 @@ from tqdm import tqdm
 from dataclasses import asdict
 
 from hipporag import HippoRAG
+from hipporag.StandardRAG import StandardRAG
 from hipporag.utils.config_utils import BaseConfig
 from hipporag.utils.misc_utils import QuerySolution
 
@@ -74,23 +75,24 @@ def main():
 
         json.dump({'corpus': corpus, 'queries': queries, 'answers': answers, 'qrels': qrels}, open('data/bioasq_subsample_202602.json', 'w'), indent=4)
 
+    # Dev sample
+    # queries = dict(list(queries.items())[200:210])
+    # qrels = {k: v for k, v in qrels.items() if k in queries}
+    # answers = {k: v for k, v in answers.items() if k in queries}
+    # corpus = {k: v for k, v in corpus.items() if k in set([doc_id for qrel in qrels.values() for doc_id in qrel.keys()])}
+
     print("Data is ready:", 'Corpus:',len(corpus), 'Queries:', len(queries), ' with average ', np.mean([len(qrels[qid]) for qid in qrels]), ' relevant documents per query.')
-    save_dir = "outputs/bioasq_subsample"  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
+    save_dir = "outputs/bioasq_subsample_wo_syn"  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
     llm_model_name = "llm3"  # Any OpenAI model name
     llm_base_url = "https://llm3-compute.cms.hu-berlin.de/v1"
-    # llm_model_name = "google/medgemma-4b-it"  # Any OpenAI model name
-    # embedding_model_name = "Qwen/Qwen3-Embedding-8B"  # Embedding model name (NV-Embed, GritLM or Contriever for now)
-    # embedding_model_name = "sentence-transformers/all-mpnet-base-v2"  # Embedding model name (NV-Embed, GritLM or Contriever for now)
     embedding_model_name = "llm5"
     embedding_base_url = 'https://llm5-compute.cms.hu-berlin.de/v1/'
 
     config = BaseConfig(
         dataset='bio',
-        embedding_batch_size=128,
+        max_new_tokens=4096,
         embedding_base_url=embedding_base_url,
-        embedding_model_name=embedding_model_name,
-        # vector_db_backend='faiss',
-        # vector_db_index_type='Flat',  # 'IVFFlat', 'Flat', 'HNSW'
+        retrieval_top_k=200,
     )
     
     # Startup a HippoRAG instance
@@ -101,7 +103,15 @@ def main():
         llm_base_url=llm_base_url,
         embedding_model_name=embedding_model_name,
         embedding_base_url=embedding_base_url,
+        synonymy=False,
     )
+    # hipporag = StandardRAG(
+    #     global_config=config,
+    #     save_dir=save_dir,
+    #     llm_model_name=llm_model_name,
+    #     llm_base_url=llm_base_url,
+    #     embedding_model_name=embedding_model_name,
+    # )
     
     index_corpus = list(corpus.values())
     # Run indexing
@@ -121,10 +131,10 @@ def main():
         query_solutions = [QuerySolution(**qs) for qs in query_solutions]
         overall_retrieval_result = json.load(open(f'{save_dir}/{name}_overall_retrieval_result.json'))
 
-    queries_solutions, all_response_message, all_metadata, overall_retrieval_result, overall_qa_results = hipporag.rag_qa(queries=query_solutions, gold_docs=gold_docs, gold_answers=gold_answers)
-    write_json(f'{save_dir}/{name}_qa_results.json', make_json_serializable(overall_qa_results))
-    write_json(f'{save_dir}/{name}_all_response_message.json', make_json_serializable(all_response_message))
-    write_json(f'{save_dir}/{name}_all_metadata.json', make_json_serializable(all_metadata))
+    # queries_solutions, all_response_message, all_metadata, overall_retrieval_result, overall_qa_results = hipporag.rag_qa(queries=query_solutions, gold_docs=gold_docs, gold_answers=gold_answers)
+    # write_json(f'{save_dir}/{name}_qa_results.json', make_json_serializable(overall_qa_results))
+    # write_json(f'{save_dir}/{name}_all_response_message.json', make_json_serializable(all_response_message))
+    # write_json(f'{save_dir}/{name}_all_metadata.json', make_json_serializable(all_metadata))
 
 if __name__ == "__main__":
     main()

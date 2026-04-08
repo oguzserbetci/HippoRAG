@@ -27,13 +27,22 @@ class LLMInput:
     input_message: List[Dict]
 
 
-def _extract_ner_from_response(real_response):
-    pattern = r'\{[^{}]*"named_entities"\s*:\s*\[[^\]]*\][^{}]*\}'
-    match = re.search(pattern, real_response, re.DOTALL)
-    if match is None:
-        # If pattern doesn't match, return an empty list
-        return []
-    return eval(match.group())["named_entities"]
+def _extract_ner_from_response(raw_response):
+    real_response = raw_response.split('</think>')[-1].strip()
+    code_blocks = re.findall(r"```.*?$(.*?)```", real_response, flags=re.DOTALL | re.MULTILINE)
+    if code_blocks:
+        output = code_blocks[-1].strip()
+        obj = eval(output)
+        if isinstance(obj, list):
+            return obj
+        elif isinstance(obj, dict) and "named_entities" in obj:
+            return obj["named_entities"]
+    elif jsons := re.findall(r'\{[^{}]*"named_entities"\s*:\s*\[[^\]]*\][^{}]*\}', real_response, re.DOTALL):
+        if jsons:
+            return eval(jsons[-1])["named_entities"]
+    elif real_response.startswith('[') and real_response.endswith(']'):
+        return eval(real_response)
+    return []
 
 
 class OpenIE:
@@ -76,6 +85,9 @@ class OpenIE:
                 unique_entities=[],
                 metadata=metadata  # Store the error message in metadata
             )
+        
+        if len(unique_entities) == 0:
+            logger.warning(f"No entities extracted for chunk {chunk_key}. Response: {raw_response}")
 
         return NerRawOutput(
             chunk_id=chunk_key,
@@ -87,11 +99,11 @@ class OpenIE:
     def triple_extraction(self, chunk_key: str, passage: str, named_entities: List[str]) -> TripleRawOutput:
         def _extract_triples_from_response(real_response):
             pattern = r'\{[^{}]*"triples"\s*:\s*\[[^\]]*\][^{}]*\}'
-            match = re.search(pattern, real_response, re.DOTALL)
+            match = re.findall(pattern, real_response, re.DOTALL)
             if match is None:
                 # If pattern doesn't match, return an empty list
                 return []
-            return eval(match.group())["triples"]
+            return eval(match[-1])["triples"]
 
         # PREPROCESSING
         if self.prompt_template_manager.is_template_name_valid(name=f'triple_extraction_{self.global_config.dataset}'):

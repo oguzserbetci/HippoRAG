@@ -11,13 +11,14 @@ import polars as pl
 import srsly
 
 from hipporag.utils.config_utils import BaseConfig
+from hipporag.utils.llm_utils import TriplesModel
 from hipporag.utils.misc_utils import QuerySolution
 from src.hipporag import HippoRAG
 from demo_local_bioasq import make_json_serializable, write_json
 
 
 def main():
-    save_dir = "outputs/bioasq_subsample_pubtator"  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
+    save_dir = "outputs/bioasq_subsample_only_pubtator_wo_syn_rerun"  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
     llm_model_name = "llm3"  # Any OpenAI model name
     llm_base_url = "https://llm3-compute.cms.hu-berlin.de/v1"
     embedding_model_name = "llm5"
@@ -29,25 +30,20 @@ def main():
     answers = data["answers"]
     qrels = data["qrels"]
 
-    queries = dict(list(queries.items())[:200])
-    qrels = {k: v for k, v in qrels.items() if k in queries}
-    subcorpus = {}
-    for k, v in qrels.items():
-        print(f'Relevant documents {v.keys()}')
-        for docid in v.keys():
-            if docid in corpus:
-                subcorpus[docid] = corpus[docid]
-    corpus = subcorpus
+    # Dev sample
+    # queries = dict(list(queries.items())[:10])
+    # qrels = {k: v for k, v in qrels.items() if k in queries}
+    # answers = {k: v for k, v in answers.items() if k in queries}
+    # corpus = {k: v for k, v in corpus.items() if k in set([doc_id for qrel in qrels.values() for doc_id in qrel.keys()])}
+    
+    # breakpoint()
+    
     print(f"Loaded {len(corpus)} documents, {len(queries)} queries, and {len(qrels)} qrels. Now starting HippoRAG...")
 
     config = BaseConfig(
         dataset="bio",
-        embedding_batch_size=128,
-        embedding_base_url=embedding_base_url,
-        embedding_model_name=embedding_model_name,
         max_new_tokens=4096,
-        # vector_db_backend='faiss',
-        # vector_db_index_type='Flat',  # 'IVFFlat', 'Flat', 'HNSW'
+        synonymy=False,
     )
 
     # Startup a HippoRAG instance
@@ -63,7 +59,7 @@ def main():
 
     df_concepts = pl.read_parquet("pubtator3_concepts.parquet")
     df_concepts = df_concepts.with_columns(
-        pl.col("labels").list.unique().list.drop_nulls().list.sort().list.join("|")
+        pl.col("labels").list.eval(pl.element().str.replace_all(r'[^A-Za-z0-9 ]+', ' ').str.to_lowercase().str.strip_chars()).list.unique().list.drop_nulls().list.sort().list.join("|")
     )
     df_concepts = df_concepts.drop_nulls("labels")
     df_triples = pl.read_parquet("pubtator3_relations.parquet")
@@ -89,12 +85,11 @@ def main():
             how="left",
             suffix="_object",
         )
-        .select(["labels", "rel", "labels_object"])
     )
 
-    doc_ids = df_triples["pmid"].to_list()
-
-    breakpoint()
+    triples = triples.drop_nulls(["labels", "rel", "labels_object"])
+    doc_ids = triples["pmid"].to_list()
+    triples = triples.drop_nulls(["labels", "rel", "labels_object"]).select(["labels", "rel", "labels_object"])
 
     print(
         f"Loading KB with {len(df_concepts)} entities, {len(triples)} triples and {len(doc_ids)} documents..."
@@ -115,12 +110,12 @@ def main():
     gold_answers = [a for a in answers.values()]
 
     name = config.dataset + f"_pubtator_corpus{len(corpus)}_queries{len(queries)}"
-    if not Path(f"{save_dir}/{name}_queries_solutions.json").exists():
+    if not Path(f"{save_dir}/{name}_retrieval_solutions.json").exists():
         query_solutions, overall_retrieval_result = hipporag.retrieve(
             queries=queries, gold_docs=gold_docs
         )
         write_json(
-            f"{save_dir}/{name}_queries_solutions.json",
+            f"{save_dir}/{name}_retrieval_solutions.json",
             make_json_serializable([asdict(s) for s in query_solutions]),
         )
         write_json(
@@ -128,31 +123,35 @@ def main():
             make_json_serializable(overall_retrieval_result),
         )
     else:
-        query_solutions = json.load(open(f"{save_dir}/{name}_queries_solutions.json"))
+        query_solutions = json.load(open(f"{save_dir}/{name}_retrieval_solutions.json"))
         query_solutions = [QuerySolution(**qs) for qs in query_solutions]
         overall_retrieval_result = json.load(
             open(f"{save_dir}/{name}_overall_retrieval_result.json")
         )
 
-    (
-        queries_solutions,
-        all_response_message,
-        all_metadata,
-        overall_retrieval_result,
-        overall_qa_results,
-    ) = hipporag.rag_qa(
-        queries=query_solutions, gold_docs=gold_docs, gold_answers=gold_answers
-    )
-    write_json(
-        f"{save_dir}/{name}_qa_results.json", make_json_serializable(overall_qa_results)
-    )
-    write_json(
-        f"{save_dir}/{name}_all_response_message.json",
-        make_json_serializable(all_response_message),
-    )
-    write_json(
-        f"{save_dir}/{name}_all_metadata.json", make_json_serializable(all_metadata)
-    )
+    # (
+    #     query_solutions,
+    #     all_response_message,
+    #     all_metadata,
+    #     overall_retrieval_result,
+    #     overall_qa_results,
+    # ) = hipporag.rag_qa(
+    #     queries=query_solutions, gold_docs=gold_docs, gold_answers=gold_answers
+    # )
+    # write_json(
+    #     f"{save_dir}/{name}_qa_solutions.json",
+    #     make_json_serializable([asdict(s) for s in query_solutions]),
+    # )
+    # write_json(
+    #     f"{save_dir}/{name}_qa_results.json", make_json_serializable(overall_qa_results)
+    # )
+    # write_json(
+    #     f"{save_dir}/{name}_all_response_message.json",
+    #     make_json_serializable(all_response_message),
+    # )
+    # write_json(
+    #     f"{save_dir}/{name}_all_metadata.json", make_json_serializable(all_metadata)
+    # )
 
 
 if __name__ == "__main__":

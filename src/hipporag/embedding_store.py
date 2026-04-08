@@ -111,7 +111,10 @@ class EmbeddingStore:
             "hash_id": self.hash_ids,
             "content": self.texts,
             "embedding": self.embeddings
-        })
+            },
+            schema_overrides={'embedding': pl.List(pl.Float32)}, 
+            strict=False,
+        )
         data_to_save.write_parquet(self.filename)
         self.hash_id_to_row = {h: {"hash_id": h, "content": t} for h, t, e in zip(self.hash_ids, self.texts, self.embeddings)}
         self.hash_id_to_idx = {h: idx for idx, h in enumerate(self.hash_ids)}

@@ -115,7 +115,8 @@ def cache_response(func):
                 message, metadata_str = row
                 metadata = json.loads(metadata_str)
                 # return cached result and mark as hit
-                return message, metadata, True
+                if message.strip() and metadata and metadata.get("finish_reason") != "length":
+                    return message, metadata, True
 
         # if cache miss, call the original function to get the result
         result = func(self, *args, **kwargs)
@@ -158,11 +159,11 @@ class CacheOpenAI(BaseLLM):
     def from_experiment_config(cls, global_config: BaseConfig) -> "CacheOpenAI":
         config_dict = global_config.__dict__
         config_dict['max_retries'] = global_config.max_retry_attempts
-        cache_dir = os.path.join(global_config.save_dir, "llm_cache")
-        return cls(cache_dir=cache_dir, global_config=global_config)
+        # cache_dir = os.path.join(global_config.save_dir, "llm_cache")
+        return cls(cache_dir='outputs/llm_cache', global_config=global_config)
 
     def __init__(self, cache_dir, global_config, cache_filename: str = None,
-                 high_throughput: bool = True,
+                 high_throughput: bool = False,
                  **kwargs) -> None:
 
         super().__init__()
@@ -182,7 +183,8 @@ class CacheOpenAI(BaseLLM):
             limits = httpx.Limits(max_connections=500, max_keepalive_connections=100)
             client = httpx.Client(limits=limits, timeout=httpx.Timeout(5*60, read=5*60))
         else:
-            client = None
+            limits = httpx.Limits(max_connections=5, max_keepalive_connections=2)
+            client = httpx.Client(limits=limits)
 
         self.max_retries = kwargs.get("max_retries", 2)
 
@@ -209,8 +211,8 @@ class CacheOpenAI(BaseLLM):
         logger.debug(f"Init {self.__class__.__name__}'s llm_config: {self.llm_config}")
 
     @cache_response
-    @rate_limit_rpm(100)
-    @print_example(10.000)
+    # @rate_limit_rpm(100)
+    # @print_example(10.000)
     @dynamic_retry_decorator
     def infer(
         self,

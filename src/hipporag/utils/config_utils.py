@@ -142,9 +142,11 @@ class BaseConfig:
         metadata={"help": "Data type for local embedding model."}
     )
     
-    
-    
     # Graph construction specific attributes
+    synonymy: bool = field(
+        default=True,
+        metadata={"help": "Whether to include synonymy edges in the graph."}
+    )
     synonymy_edge_topk: int = field(
         default=2047,
         metadata={"help": "k for knn retrieval in buiding synonymy edges."}
