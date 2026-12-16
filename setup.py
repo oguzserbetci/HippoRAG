@@ -17,6 +17,9 @@ setuptools.setup(
     python_requires=">=3.10",
     install_requires=[
         "torch",
+        "faiss-cpu>=1.12",
+        "polars>=1.33",
+        "sentence-transformers>=3",
         "transformers",
         "vllm",
         "openai",

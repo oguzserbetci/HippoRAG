@@ -54,6 +54,26 @@ class BioASQTests(unittest.TestCase):
         with self.assertRaises((ValueError,RuntimeError)):
             self.store()
 
+    def test_delete_reload_and_reinsert(self):
+        db = self.store()
+        db._upsert(['a', 'b', 'c'], ['A', 'B', 'C'], [[1, 0], [1, 1], [0, 1]])
+        with self.assertRaises(KeyError):
+            db.delete(['a', 'missing'])
+        self.assertEqual(db.faiss_index.ntotal, 3)
+        db.delete(['b', 'b'])
+        db = self.store()
+        self.assertEqual(db.get_all_ids(), ['a', 'c'])
+        self.assertEqual(db.get_row('c')['content'], 'C')
+        ids, rows, scores = db.search(['q'], [[0, 1]])['q']
+        self.assertEqual(ids.tolist(), ['c', 'a'])
+        self.assertEqual(rows.tolist(), [1, 0])
+        np.testing.assert_allclose(scores, [1, 0])
+        db.delete({'a', 'c'})
+        db = self.store()
+        self.assertEqual(db.get_all_ids(), [])
+        db._upsert(['b'], ['B'], [[1, 0]])
+        self.assertEqual(self.store().hash_id_to_faiss_id, {'b': 0})
+
     def test_candidate_alignment(self):
         rag = HippoRAG.__new__(HippoRAG)
         rag.global_config = SimpleNamespace(linking_top_k=2)

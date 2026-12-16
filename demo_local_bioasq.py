@@ -1,9 +1,7 @@
 import json
 from pathlib import Path
 
-import datasets
 import numpy as np
-import srsly
 import torch
 from tqdm import tqdm
 from dataclasses import asdict
@@ -65,6 +63,7 @@ def main():
             rel_doc_ids.update(rel_docs.keys())
             corpus.update({doc.rsplit('/')[-1]: doc for doc in q['documents']})
 
+        import datasets
         ds = datasets.load_from_disk('/vol/wbi/wbi/wbi_nlp/datasets/pubmed.dataset/')
 
         ds = ds.filter(lambda x: x['pmid'] in rel_doc_ids, num_proc=16)
@@ -93,6 +92,7 @@ def main():
         max_new_tokens=4096,
         embedding_base_url=embedding_base_url,
         retrieval_top_k=200,
+        synonymy=False,
     )
     
     # Startup a HippoRAG instance
@@ -103,7 +103,6 @@ def main():
         llm_base_url=llm_base_url,
         embedding_model_name=embedding_model_name,
         embedding_base_url=embedding_base_url,
-        synonymy=False,
     )
     # hipporag = StandardRAG(
     #     global_config=config,
@@ -117,9 +116,9 @@ def main():
     # Run indexing
     hipporag.index(docs=index_corpus)
 
+    gold_docs = [[corpus[k] for k in qrels[qid] if k in corpus] for qid in queries]
+    gold_answers = [answers[qid] for qid in queries]
     queries = list(queries.values())
-    gold_docs = [[corpus[k] for k in qrels[qid].keys() if k in corpus] for qid in qrels]
-    gold_answers = [a for a in answers.values()]
     
     name = config.dataset + f'_corpus{len(corpus)}_queries{len(queries)}'
     if not Path(f'{save_dir}/{name}_queries_solutions.json').exists():

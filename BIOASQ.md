@@ -1,6 +1,6 @@
 # Reproduce BioASQ retrieval
 
-Start from Git revision `9a72fde24fdee31655307de2dc852b96a09a40dc` plus the changes in the commit manifest. Run from the repository root on Linux with Python 3.10. Use only trusted graph and mapping files because they contain pickle data. Allow at least 50 GB of free storage for private working copies and substantial RAM for FAISS and igraph. This protocol evaluates retrieval only.
+Use the `bio` branch at merge `926dff3` or later. Commit `fed8509` contains the standalone evaluation changes. Run from the repository root on Linux with Python 3.10. Use only trusted graph and mapping files because they contain pickle data. Allow at least 50 GB of free storage for private working copies and substantial RAM for FAISS and igraph. This protocol evaluates retrieval only.
 
 ## Environment and inputs
 
@@ -11,8 +11,9 @@ python -m pip install -r requirements-bioasq.txt
 export PYTHONPATH=src PYTHONHASHSEED=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export HF_HUB_OFFLINE=1 LITELLM_LOCAL_MODEL_COST_MAP=True
 D=outputs/bioasq_reproduction
-mkdir -p "$D/tmp"
-export TMPDIR="$PWD/$D/tmp"
+mkdir -p "$D"
+# Use a writable local temporary directory for multiprocessing sockets.
+export TMPDIR="${TMPDIR:-/tmp}"
 sha256sum -c bioasq_inputs.sha256
 sources=(outputs/bioasq_subsample outputs/bioasq_subsample_pubtator)
 python bioasq_prepare.py "$D/work" "${sources[@]}"
@@ -35,7 +36,7 @@ done
 
 ## Fresh runs
 
-The current repository version runs the corrected experiment. For a before/after study use the pre-fix source patch described in the manifest first. The same driver works with either version. Load the package before the CLI to avoid stalls during optional backend imports on the shared host.
+The current repository version runs the corrected experiment. To reproduce the earlier bugs, follow the [historical run instructions](BIOASQ_COMMIT.md) in a separate checkout. The same driver works with either version. Load the package before the CLI to avoid stalls during optional backend imports on the shared host.
 
 ```bash
 run_eval() {

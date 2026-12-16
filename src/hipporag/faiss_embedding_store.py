@@ -1,14 +1,11 @@
 import numpy as np
 from tqdm import trange
 import os
-from typing import Union, Optional, List, Dict, Set, Any, Tuple, Literal
+from typing import Dict, List, Tuple
 import logging
-from copy import deepcopy
-import pandas as pd
 import faiss
 import pickle
 from .embedding_store import EmbeddingStore
-from .utils.misc_utils import compute_mdhash_id, NerRawOutput, TripleRawOutput
 import polars as pl
 
 logger = logging.getLogger(__name__)
@@ -148,6 +145,20 @@ class FaissEmbeddingStore(EmbeddingStore):
                 self.hash_id_to_faiss_id[hash_id] = faiss_id
 
         logger.info(f"Saving new records.")
+        self._save_data()
+
+    def delete(self, hash_ids):
+        """Remove vectors and reindex the remaining rows in IndexFlatIP order."""
+        rows = {self.hash_id_to_faiss_id[key] for key in hash_ids}
+        if not rows:
+            return
+        removed = self.faiss_index.remove_ids(np.array(sorted(rows), dtype=np.int64))
+        if removed != len(rows):
+            raise RuntimeError("FAISS removed an unexpected number of rows")
+        self.hash_ids = [key for i, key in enumerate(self.hash_ids) if i not in rows]
+        self.texts = [text for i, text in enumerate(self.texts) if i not in rows]
+        self.faiss_id_to_hash_id = dict(enumerate(self.hash_ids))
+        self.hash_id_to_faiss_id = {key: i for i, key in enumerate(self.hash_ids)}
         self._save_data()
 
     def search_self(self, k: int = 5) -> Dict[str, Tuple[List[str], List[float]]]:

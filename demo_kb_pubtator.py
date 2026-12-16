@@ -1,24 +1,17 @@
-import argparse
 from dataclasses import asdict
 import json
-import logging
-import os
 from pathlib import Path
-from typing import List
 
-import numpy as np
 import polars as pl
-import srsly
 
 from hipporag.utils.config_utils import BaseConfig
-from hipporag.utils.llm_utils import TriplesModel
 from hipporag.utils.misc_utils import QuerySolution
-from src.hipporag import HippoRAG
+from hipporag import HippoRAG
 from demo_local_bioasq import make_json_serializable, write_json
 
 
 def main():
-    save_dir = "outputs/bioasq_subsample_only_pubtator_wo_syn_rerun"  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
+    save_dir = "outputs/bioasq_subsample_only_pubtator_wo_syn_faiss"  # Define save directory for HippoRAG objects (each LLM/Embedding model combination will create a new subdirectory)
     llm_model_name = "llm3"  # Any OpenAI model name
     llm_base_url = "https://llm3-compute.cms.hu-berlin.de/v1"
     embedding_model_name = "llm5"
@@ -105,9 +98,9 @@ def main():
     print(
         f"KB loaded. Starting RAG-QA with {len(queries)} queries, {len(corpus)} corpus documents, and {len(qrels)} qrels."
     )
+    gold_docs = [[corpus[k] for k in qrels[qid] if k in corpus] for qid in queries]
+    gold_answers = [answers[qid] for qid in queries]
     queries = list(queries.values())
-    gold_docs = [[corpus[k] for k in qrels[qid].keys() if k in corpus] for qid in qrels]
-    gold_answers = [a for a in answers.values()]
 
     name = config.dataset + f"_pubtator_corpus{len(corpus)}_queries{len(queries)}"
     if not Path(f"{save_dir}/{name}_retrieval_solutions.json").exists():

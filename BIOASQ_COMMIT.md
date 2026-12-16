@@ -1,24 +1,22 @@
 # BioASQ commit manifest
 
-Base revision `9a72fde24fdee31655307de2dc852b96a09a40dc`. Use the working versions of these files. The staged versions alone omit the fixes. No commit or index change is required to run the evaluation.
+Commit `fed8509` contains the standalone BioASQ changes against `9a72fde24fdee31655307de2dc852b96a09a40dc`. Merge `926dff3` integrates them with the vector database changes on `bio` and removes the obsolete StandardRAG import. To run the corrected evaluation, follow [BIOASQ.md](BIOASQ.md) directly.
 
-## Include from the existing checkout
+## Retrieval changes in fed8509
 
 | Path | Hunks relative to the base |
 |---|---|
 | `src/hipporag/HippoRAG.py` | All retrieval changes. Include FAISS and retrieval metric imports, store initialization, retrieval scoring, synonym search, preparation, query embedding arguments, fact and passage search, reranking and graph weighting. |
-| `src/hipporag/faiss_embedding_store.py` | Entire new file including working-tree changes. It implements normalized inner-product retrieval, row mappings, persistence, reconstruction and empty searches. |
+| `src/hipporag/faiss_embedding_store.py` | New FAISS store. It implements normalized inner-product retrieval, row mappings, persistence, reconstruction and empty searches. |
 | `src/hipporag/evaluation/retrieval_eval.py` | The single hunk following RetrievalRecall adds the three metric classes imported by HippoRAG. The CLI scores all systems independently using one common routine. |
 
-## Include new files in full
+## Evaluation files in fed8509
 
 - `bioasq_eval.py`, `bioasq_run.py`, `bioasq_vectors.py`, `bioasq_prepare.py`, `bioasq_compare.py`
 - `test_bioasq.py`, `requirements-bioasq.txt`, `bioasq_inputs.sha256`, `BIOASQ.md`, `BIOASQ_COMMIT.md`
 
-## Keep separate
+## Historical run instructions
 
-The base already routes llm aliases to OpenAIEmbeddingModel. Retain the base StandardRAG and embed_utils together, or separately pair the existing import removal in StandardRAG with deletion of embed_utils. Neither affects baseline scoring. Leave out changes to embedding_store (unused alternate search and indexing), OpenAI exception handling, SentenceTransformers registration and backend, offline OpenIE, templates, demos, unrelated package changes, notebooks, staging rules and deleted MuSiQue outputs. The dedicated requirements file is used with PYTHONPATH=src. No credentials, raw inputs, model caches, large output files, or local environment symlinks belong in Git.
+The original pre-fix evaluation used uncommitted changes. Its exact source is preserved in `pre-retrieval.patch` in the original evaluation output directory. Obtain that file separately along with the inputs listed in `bioasq_inputs.sha256`. The current branch already contains the corrected code.
 
-## Exact patches
-
-The run directory contains `pre-retrieval.patch` and `corrected-retrieval.patch`. Each applies independently to the base revision. The former preserves the original defects for the historical experiment. For a colleague who needs both revisions, share both patches plus the new files, or create two sequential commits in a separate clean checkout. Use the pre-fix patch first, run the before phase, then replace those three source files with the corrected versions and run the after phase. The run directory also contains `reproduction.patch` including all new files for a single corrected checkout. Apply it only on a clean copy of the base. Use `git apply --check` before applying any patch.
+For a historical comparison, start in a separate clean checkout at `9a72fde`. Restore the ten evaluation files listed above from `fed8509`, then use `git apply --check` and `git apply` with the pre-fix patch. Run the fresh commands in [BIOASQ.md](BIOASQ.md) with `phase=before`. Run the corrected phase from the current branch using the same absolute output directory and query vectors. Keep the two sets of rankings in their separate phase directories. Compare them with `python bioasq_compare.py "$D"`.

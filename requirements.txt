@@ -15,3 +15,6 @@ scipy
 tqdm
 einops
 boto3
+faiss-cpu>=1.12
+polars>=1.33
+sentence-transformers>=3
