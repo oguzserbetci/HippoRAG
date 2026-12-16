@@ -1,0 +1,27 @@
+# Linux, Python 3.10. Existing HippoRAG imports the offline stack at startup.
+faiss-cpu==1.13.2
+polars==1.38.1
+numpy==2.2.6
+pandas==2.3.3
+scipy==1.15.3
+python-igraph==0.11.8
+openai==1.90.0
+httpx==0.28.1
+litellm==1.73.1
+vllm==0.10.0
+torch==2.7.1
+torchvision==0.22.1
+transformers==4.55.2
+gritlm==1.0.2
+sentence-transformers==5.2.3
+networkx==3.4.2
+pydantic==2.10.4
+tenacity==8.5.0
+tiktoken==0.7.0
+nest-asyncio==1.6.0
+tqdm==4.67.3
+einops==0.8.2
+boto3==1.42.63
+exceptiongroup
+importlib-metadata
+platformdirs
