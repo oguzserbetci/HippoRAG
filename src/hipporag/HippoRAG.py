@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 import logging
@@ -477,7 +478,7 @@ class HippoRAG:
 
             if len(top_k_facts) == 0:
                 logger.info('No facts found after reranking, return DPR results')
-                _, sorted_doc_ids, sorted_doc_scores = self.dense_passage_retrieval(query)
+                sorted_doc_ids, sorted_doc_scores = self.dense_passage_retrieval(query)
             else:
                 sorted_doc_ids, sorted_doc_scores = self.graph_search_with_fact_entities(query=query,
                                                                                          link_top_k=self.global_config.linking_top_k,
@@ -500,7 +501,7 @@ class HippoRAG:
 
         # Evaluate retrieval
         if gold_docs is not None:
-            k_list = [1, 2, 5, 10, 20, 30, 50, 100, 150, 200, 1000]
+            k_list = [1, 2, 5, 10, 20, 30, 50, 100, 150, 200]
             overall_retrieval_results = {}
             overall_retrieval_result, example_retrieval_results = retrieval_recall_evaluator.calculate_metric_scores(gold_docs=gold_docs, retrieved_docs=[retrieval_result.docs for retrieval_result in retrieval_results], k_list=k_list)
             overall_retrieval_results.update(overall_retrieval_result)
@@ -910,47 +911,25 @@ class HippoRAG:
 
         logger.info(f"Performing KNN retrieval for each phrase nodes ({len(entity_node_keys)}).")
 
-        # TODO
-        # entity_embs = self.entity_embedding_store.get_embeddings(entity_node_keys)
-
-        # Here we build synonymy edges only between newly inserted phrase nodes and all phrase nodes in the storage to reduce cost for incremental graph updates
-        # query_node_key2knn_node_keys = retrieve_knn(query_ids=entity_node_keys,
-        #                                             key_ids=entity_node_keys,
-        #                                             query_vecs=entity_embs,
-        #                                             key_vecs=entity_embs,
-        #                                             k=self.global_config.synonymy_edge_topk,
-        #                                             query_batch_size=self.global_config.synonymy_edge_query_batch_size,
-        #                                             key_batch_size=self.global_config.synonymy_edge_key_batch_size)
-
-        query_node_key2knn_node_keys = self.entity_embedding_store.search()
-
-        num_synonym_triple = 0
-        synonym_candidates = []  # [(node key, [(synonym node key, corresponding score), ...]), ...]
-
-        for node_key in tqdm(query_node_key2knn_node_keys.keys(), total=len(query_node_key2knn_node_keys)):
-            synonyms = []
-
-            entity = self.entity_id_to_row[node_key]["content"]
-
-            if len(re.sub('[^A-Za-z0-9]', '', entity)) > 2:
-                nns = query_node_key2knn_node_keys[node_key]
-
-                num_nns = 0
-                for nn, score in zip(nns[0], nns[1]):
-                    if score < self.global_config.synonymy_edge_sim_threshold or num_nns > 100:
+        # Stream batches instead of retaining the entire all-pairs result.
+        store = self.entity_embedding_store
+        batch_size = self.global_config.synonymy_edge_query_batch_size
+        k = min(101, self.global_config.synonymy_edge_topk)
+        for start in range(0, len(entity_node_keys), batch_size):
+            keys = entity_node_keys[start:start + batch_size]
+            vectors = store.get_embeddings(keys)
+            neighbors = store.search(keys, vectors, k=k)
+            for key, (ids, _, scores) in neighbors.items():
+                entity = self.entity_id_to_row[key]["content"]
+                if len(re.sub('[^A-Za-z0-9]', '', entity)) <= 2:
+                    continue
+                count = 0
+                for neighbor, score in zip(ids, scores):
+                    if score < self.global_config.synonymy_edge_sim_threshold or count >= 100:
                         break
-
-                    nn_phrase = self.entity_id_to_row[nn]["content"]
-
-                    if nn != node_key and nn_phrase != '':
-                        sim_edge = (node_key, nn)
-                        synonyms.append((nn, score))
-                        num_synonym_triple += 1
-
-                        self.node_to_node_stats[sim_edge] = score  # Need to seriously discuss on this
-                        num_nns += 1
-
-            synonym_candidates.append((node_key, synonyms))
+                    if neighbor != key and self.entity_id_to_row[neighbor]["content"]:
+                        self.node_to_node_stats[key, neighbor] = float(score)
+                        count += 1
 
     def load_existing_openie(self, chunk_keys: List[str]) -> Tuple[List[dict], Set[str]]:
         """
@@ -1233,6 +1212,9 @@ class HippoRAG:
         self.passage_node_keys: List = list(self.chunk_embedding_store.get_all_ids()) # a list of passage node keys
         self.fact_node_keys: List = list(self.fact_embedding_store.get_all_ids())
 
+        self.passage_key_to_idx = {key: i for i, key in enumerate(self.passage_node_keys)}
+        self.fact_key_to_idx = {key: i for i, key in enumerate(self.fact_node_keys)}
+
         # Check if the graph has the expected number of nodes
         expected_node_count = len(self.entity_node_keys) + len(self.passage_node_keys)
         actual_node_count = self.graph.vcount()
@@ -1361,96 +1343,27 @@ class HippoRAG:
             for query, embedding in zip(all_query_strings, query_embeddings_for_passage):
                 self.query_to_embedding['passage'][query] = embedding
 
-    def get_fact_scores(self, query: str) -> np.ndarray:
-        """
-        Retrieves and computes normalized similarity scores between the given query and pre-stored fact embeddings.
-
-        Parameters:
-        query : str
-            The input query text for which similarity scores with fact embeddings
-            need to be computed.
-
-        Returns:
-        numpy.ndarray
-            A normalized array of similarity scores between the query and fact
-            embeddings. The shape of the array is determined by the number of
-            facts.
-
-        Raises:
-        KeyError
-            If no embedding is found for the provided query in the stored query
-            embeddings dictionary.
-        """
-        query_embedding = self.query_to_embedding['triple'].get(query, None)
-        if query_embedding is None:
-            query_embedding = self.embedding_model.batch_encode(query,
-                                                                encoding_type='query',
-                                                                instruction=get_query_instruction('query_to_fact'),
-                                                                norm=True)
-
-        # Check if there are any facts
-        # if len(self.fact_embeddings) == 0:
-        #     logger.warning("No facts available for scoring. Returning empty array.")
-        #     return np.array([])
-            
-        # try:
-        #     query_fact_scores = np.dot(self.fact_embeddings, query_embedding.T) # shape: (#facts, )
-        #     query_fact_scores = np.squeeze(query_fact_scores) if query_fact_scores.ndim == 2 else query_fact_scores
-        #     query_fact_scores = min_max_normalize(query_fact_scores)
-        try:
-            results = self.fact_embedding_store.search([''], query_embedding.reshape((1, -1)), k=1000)
-            _, _, topk_scores = results['']
-            query_fact_scores = min_max_normalize(topk_scores)
-            return query_fact_scores
-        except Exception as e:
-            logger.error(f"Error computing fact scores: {str(e)}")
-            return np.array([])
+    def get_fact_scores(self, query: str) -> Dict[int, float]:
+        """Map global fact positions to normalized scores, in FAISS rank order."""
+        vector = self.query_to_embedding['triple'].get(query)
+        if vector is None:
+            vector = self.embedding_model.batch_encode(
+                query, encoding_type='query', instruction=get_query_instruction('query_to_fact'), norm=True)
+        ids, _, scores = self.fact_embedding_store.search([''], vector.reshape(1, -1), k=1000)['']
+        if not len(ids):
+            return {}
+        return {self.fact_key_to_idx[key]: float(score)
+                for key, score in zip(ids, min_max_normalize(scores))}
 
     def dense_passage_retrieval(self, query: str) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Conduct dense passage retrieval to find relevant documents for a query.
-
-        This function processes a given query using a pre-trained embedding model
-        to generate query embeddings. The similarity scores between the query
-        embedding and passage embeddings are computed using dot product, followed
-        by score normalization. Finally, the function ranks the documents based
-        on their similarity scores and returns the ranked document identifiers
-        and their scores.
-
-        Parameters
-        ----------
-        query : str
-            The input query for which relevant passages should be retrieved.
-
-        Returns
-        -------
-        tuple : Tuple[np.ndarray, np.ndarray]
-            A tuple containing two elements:
-            - A list of sorted document identifiers based on their relevance scores.
-            - A numpy array of the normalized similarity scores for the corresponding
-              documents.
-        """
-        query_embedding = self.query_to_embedding['passage'].get(query, None)
-        if query_embedding is None:
-            query_embedding = self.embedding_model.batch_encode(query,
-                                                                encoding_type='query',
-                                                                instruction=get_query_instruction('query_to_passage'),
-                                                                norm=True)
-        # query_doc_scores = np.dot(self.passage_embeddings, query_embedding.T)
-        # query_doc_scores = np.squeeze(query_doc_scores) if query_doc_scores.ndim == 2 else query_doc_scores
-        # query_doc_scores = min_max_normalize(query_doc_scores)
-
-        # sorted_doc_ids = np.argsort(query_doc_scores)[::-1]
-        # sorted_doc_scores = query_doc_scores[sorted_doc_ids.tolist()]
-        # return sorted_doc_ids, sorted_doc_scores
-
-
-        results = self.chunk_embedding_store.search([''], query_embedding.reshape((1, -1)), k=1000)
-        if not results:
-            return np.array([]), np.array([]), np.array([])
-        
-        return results['']
-
+        """Return positions in passage_node_keys and the corresponding cosine scores."""
+        vector = self.query_to_embedding['passage'].get(query)
+        if vector is None:
+            vector = self.embedding_model.batch_encode(
+                query, encoding_type='query', instruction=get_query_instruction('query_to_passage'), norm=True)
+        ids, _, scores = self.chunk_embedding_store.search([''], vector.reshape(1, -1), k=1000)['']
+        positions = np.fromiter((self.passage_key_to_idx[key] for key in ids), dtype=np.intp)
+        return positions, scores
 
     def get_top_k_weights(self,
                           link_top_k: int,
@@ -1493,9 +1406,9 @@ class HippoRAG:
 
     def graph_search_with_fact_entities(self, query: str,
                                         link_top_k: int,
-                                        query_fact_scores: np.ndarray,
+                                        query_fact_scores: Dict[int, float],
                                         top_k_facts: List[Tuple],
-                                        top_k_fact_indices: List[str],
+                                        top_k_fact_indices: List[int],
                                         passage_node_weight: float = 0.05) -> Tuple[np.ndarray, np.ndarray]:
         """
         Computes document scores based on fact-based similarity and relevance using personalized
@@ -1507,12 +1420,10 @@ class HippoRAG:
                 need to be performed.
             link_top_k (int): The number of top phrases to include from the linking score map for
                 downstream processing.
-            query_fact_scores (np.ndarray): An array of scores representing fact-query similarity
-                for each of the provided facts.
+            query_fact_scores (dict): Similarities keyed by global fact position.
             top_k_facts (List[Tuple]): A list of top-ranked facts, where each fact is represented
                 as a tuple of its subject, predicate, and object.
-            top_k_fact_indices (List[str]): Corresponding indices or identifiers for the top-ranked
-                facts in the query_fact_scores array.
+            top_k_fact_indices (List[int]): Global positions of the reranked facts.
             passage_node_weight (float): Default weight to scale passage scores in the graph.
 
         Returns:
@@ -1524,9 +1435,9 @@ class HippoRAG:
         #Assigning phrase weights based on selected facts from previous steps.
         linking_score_map = {}  # from phrase to the average scores of the facts that contain the phrase
         phrase_scores = {}  # store all fact scores for each phrase regardless of whether they exist in the knowledge graph or not
-        phrase_weights = np.zeros(len(self.graph.vs['name']))
-        passage_weights = np.zeros(len(self.graph.vs['name']))
-        number_of_occurs = np.zeros(len(self.graph.vs['name']))
+        phrase_weights = np.zeros(self.graph.vcount())
+        passage_weights = np.zeros(self.graph.vcount())
+        number_of_occurs = np.zeros(self.graph.vcount())
 
         phrases_and_ids = set()
 
@@ -1534,8 +1445,7 @@ class HippoRAG:
             subject_phrase = f[0].lower()
             predicate_phrase = f[1].lower()
             object_phrase = f[2].lower()
-            fact_score = query_fact_scores[
-                top_k_fact_indices[rank]] if query_fact_scores.ndim > 0 else query_fact_scores
+            fact_score = query_fact_scores[top_k_fact_indices[rank]]
 
             for phrase in [subject_phrase, object_phrase]:
                 phrase_key = compute_mdhash_id(
@@ -1555,7 +1465,7 @@ class HippoRAG:
 
                 phrases_and_ids.add((phrase, phrase_id))
 
-        phrase_weights /= number_of_occurs
+        np.divide(phrase_weights, number_of_occurs, out=phrase_weights, where=number_of_occurs > 0)
 
         for phrase, phrase_id in phrases_and_ids:
             if phrase not in phrase_scores:
@@ -1573,8 +1483,8 @@ class HippoRAG:
             )  # at this stage, the length of linking_scope_map is determined by link_top_k
 
         #Get passage scores according to chosen dense retrieval model
-        _, dpr_sorted_doc_ids, dpr_sorted_doc_scores = self.dense_passage_retrieval(query)
-        normalized_dpr_sorted_scores = min_max_normalize(dpr_sorted_doc_scores)
+        dpr_sorted_doc_ids, dpr_sorted_doc_scores = self.dense_passage_retrieval(query)
+        normalized_dpr_sorted_scores = min_max_normalize(dpr_sorted_doc_scores) if len(dpr_sorted_doc_scores) else []
 
         for i, dpr_sorted_doc_id in enumerate(dpr_sorted_doc_ids.tolist()):
             passage_node_key = self.passage_node_keys[dpr_sorted_doc_id]
@@ -1606,7 +1516,7 @@ class HippoRAG:
         return ppr_sorted_doc_ids, ppr_sorted_doc_scores
 
 
-    def rerank_facts(self, query: str, query_fact_scores: np.ndarray) -> Tuple[List[int], List[Tuple], dict]:
+    def rerank_facts(self, query: str, query_fact_scores: Dict[int, float]) -> Tuple[List[int], List[Tuple], dict]:
         """
 
         Args:
@@ -1629,18 +1539,11 @@ class HippoRAG:
             return [], [], {'facts_before_rerank': [], 'facts_after_rerank': []}
             
         try:
-            # Get the top k facts by score
-            if len(query_fact_scores) <= link_top_k:
-                # If we have fewer facts than requested, use all of them
-                candidate_fact_indices = np.argsort(query_fact_scores)[::-1].tolist()
-            else:
-                # Otherwise get the top k
-                candidate_fact_indices = np.argsort(query_fact_scores)[-link_top_k:][::-1].tolist()
-                
+            candidate_fact_indices = sorted(query_fact_scores, key=query_fact_scores.get, reverse=True)[:link_top_k]
             # Get the actual fact IDs
             real_candidate_fact_ids = [self.fact_node_keys[idx] for idx in candidate_fact_indices]
             fact_row_dict = self.fact_embedding_store.get_rows(real_candidate_fact_ids)
-            candidate_facts = [eval(fact_row_dict[id]['content']) for id in real_candidate_fact_ids]
+            candidate_facts = [ast.literal_eval(fact_row_dict[id]['content']) for id in real_candidate_fact_ids]
             
             # Rerank the facts
             top_k_fact_indices, top_k_facts, reranker_dict = self.rerank_filter(query,
